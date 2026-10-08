@@ -276,9 +276,61 @@ export const authService = {
    */
   resetPassword: async (email: string): Promise<{ success: boolean; error: string | null }> => {
     if (isLiveSupabaseConfigured) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email);
-      return { success: !error, error: error ? error.message : null };
+      try {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+          redirectTo: 'hisabkitab://reset-password',
+        });
+        return { success: !error, error: error ? error.message : null };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'Failed to send reset email' };
+      }
     }
+    return { success: true, error: null };
+  },
+
+  /**
+   * Verify Recovery OTP and Update Password directly in-app
+   */
+  confirmPasswordReset: async (
+    email: string,
+    token: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error: string | null }> => {
+    if (newPassword.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters.' };
+    }
+
+    if (isLiveSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase.auth.verifyOtp({
+          email: email.trim().toLowerCase(),
+          token: token.trim(),
+          type: 'recovery',
+        });
+
+        if (error || !data.session) {
+          return { success: false, error: error?.message || 'Invalid or expired verification code.' };
+        }
+
+        const { error: updateErr } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+
+        if (updateErr) {
+          return { success: false, error: updateErr.message };
+        }
+
+        try {
+          await supabase.auth.signOut();
+        } catch {}
+
+        return { success: true, error: null };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'Failed to update password' };
+      }
+    }
+
+    // Demo Mode
     return { success: true, error: null };
   },
 

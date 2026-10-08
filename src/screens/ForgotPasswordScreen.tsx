@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,10 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,11 +22,36 @@ export const ForgotPasswordScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
+  const [step, setStep] = useState<1 | 2>(1);
   const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
 
-  const handleReset = async () => {
+  // Handle deep link if opened via email link
+  useEffect(() => {
+    const handleUrl = (event: { url: string }) => {
+      const url = event.url;
+      if (url && (url.includes('token=') || url.includes('code='))) {
+        const match = url.match(/(?:token|code)=([^&#]+)/);
+        if (match && match[1]) {
+          setCode(decodeURIComponent(match[1]));
+          setStep(2);
+        }
+      }
+    };
+
+    Linking.getInitialURL().then(url => {
+      if (url) handleUrl({ url });
+    });
+
+    const sub = Linking.addEventListener('url', handleUrl);
+    return () => sub.remove();
+  }, []);
+
+  const handleSendResetEmail = async () => {
     if (!email.trim()) {
       Alert.alert('Required', 'Please enter your email address.');
       return;
@@ -32,9 +61,50 @@ export const ForgotPasswordScreen: React.FC = () => {
     setLoading(false);
 
     if (res.success) {
-      setSent(true);
+      setStep(2);
+      Alert.alert(
+        'Code Sent',
+        `A verification code has been sent to ${email.trim()}. Please check your email inbox and enter the code below.`
+      );
     } else {
-      Alert.alert('Error', res.error || 'Failed to send reset link.');
+      Alert.alert('Error', res.error || 'Failed to send reset code.');
+    }
+  };
+
+  const handleUpdatePassword = async () => {
+    if (!code.trim()) {
+      Alert.alert('Required', 'Please enter the verification code from your email.');
+      return;
+    }
+    if (!newPassword) {
+      Alert.alert('Required', 'Please enter a new password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      Alert.alert('Mismatch', 'Passwords do not match. Please re-enter.');
+      return;
+    }
+
+    setLoading(true);
+    const res = await authService.confirmPasswordReset(
+      email.trim(),
+      code.trim(),
+      newPassword
+    );
+    setLoading(false);
+
+    if (res.success) {
+      Alert.alert(
+        'Password Updated!',
+        'Your password has been changed successfully. Please log in with your new credentials.',
+        [{ text: 'Sign In', onPress: () => navigation.navigate('Login') }]
+      );
+    } else {
+      Alert.alert('Error', res.error || 'Invalid verification code or expired request.');
     }
   };
 
@@ -48,57 +118,153 @@ export const ForgotPasswordScreen: React.FC = () => {
         <View style={{ width: 40 }} />
       </View>
 
-      <View style={styles.content}>
-        <View style={[styles.card, SHADOWS.sm]}>
-          <Ionicons name="key-outline" size={36} color={COLORS.primary} style={{ alignSelf: 'center', marginBottom: 12 }} />
-          <Text style={styles.cardTitle}>Forgot Your Password?</Text>
-          <Text style={styles.cardSub}>
-            Enter your registered email address and we'll send you instructions to reset your password.
-          </Text>
-
-          {sent ? (
-            <View style={styles.successBox}>
-              <Ionicons name="checkmark-circle" size={24} color="#16A34A" />
-              <Text style={styles.successText}>
-                Reset instructions have been sent to {email}. Please check your inbox.
-              </Text>
-              <TouchableOpacity
-                style={styles.backToLoginBtn}
-                onPress={() => navigation.navigate('Login')}
-              >
-                <Text style={styles.backToLoginText}>Back to Sign In</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <>
-              <Text style={styles.label}>Email Address</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="name@example.com"
-                placeholderTextColor={COLORS.textMuted}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                value={email}
-                onChangeText={setEmail}
-                autoFocus
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <View style={[styles.card, SHADOWS.sm]}>
+            <View style={styles.iconCircle}>
+              <Ionicons
+                name={step === 1 ? 'mail-outline' : 'lock-open-outline'}
+                size={32}
+                color={COLORS.primary}
               />
+            </View>
 
-              <TouchableOpacity
-                style={styles.submitBtn}
-                onPress={handleReset}
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>Send Reset Link</Text>
-                )}
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
-      </View>
+            <Text style={styles.cardTitle}>
+              {step === 1 ? 'Forgot Password' : 'Set New Password'}
+            </Text>
+            <Text style={styles.cardSub}>
+              {step === 1
+                ? 'Enter your registered email address to receive a verification code.'
+                : `Enter the code sent to ${email} along with your new password.`}
+            </Text>
+
+            {step === 1 ? (
+              // Step 1: Email Form
+              <>
+                <Text style={styles.label}>Email Address</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="mail-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="name@example.com"
+                    placeholderTextColor={COLORS.textMuted}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoFocus
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.submitBtn, loading && { opacity: 0.7 }]}
+                  onPress={handleSendResetEmail}
+                  disabled={loading}
+                  activeOpacity={0.8}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.submitBtnText}>Send Verification Code</Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.backToLoginLink}
+                  onPress={() => navigation.navigate('Login')}
+                >
+                  <Text style={styles.backToLoginText}>Remember your password? Sign In</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              // Step 2: Code & New Password Form
+              <>
+                <Text style={styles.label}>Verification Code / Token</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="key-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter code from email"
+                    placeholderTextColor={COLORS.textMuted}
+                    value={code}
+                    onChangeText={setCode}
+                    autoCapitalize="none"
+                  />
+                </View>
+
+                <Text style={styles.label}>New Password</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="lock-closed-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="At least 6 characters"
+                    placeholderTextColor={COLORS.textMuted}
+                    secureTextEntry={!showPassword}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(!showPassword)}
+                    style={styles.eyeBtn}
+                  >
+                    <Ionicons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={18}
+                      color={COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.label}>Confirm New Password</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="shield-checkmark-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Repeat new password"
+                    placeholderTextColor={COLORS.textMuted}
+                    secureTextEntry={!showPassword}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.submitBtn, loading && { opacity: 0.7 }]}
+                  onPress={handleUpdatePassword}
+                  disabled={loading}
+                  activeOpacity={0.8}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.submitBtnText}>Update Password</Text>
+                  )}
+                </TouchableOpacity>
+
+                <View style={styles.step2FooterRow}>
+                  <TouchableOpacity
+                    onPress={handleSendResetEmail}
+                    disabled={loading}
+                    style={styles.secondaryLink}
+                  >
+                    <Text style={styles.secondaryLinkText}>Resend Code</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => setStep(1)}
+                    style={styles.secondaryLink}
+                  >
+                    <Text style={styles.secondaryLinkText}>Change Email</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 };
@@ -132,13 +298,23 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.cardBg,
-    borderRadius: 20,
+    borderRadius: 24,
     padding: 24,
     borderWidth: 1,
     borderColor: COLORS.cardBorder,
   },
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#EFF6FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
   cardTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
     color: COLORS.textPrimary,
     textAlign: 'center',
@@ -148,58 +324,72 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     textAlign: 'center',
     marginTop: 6,
-    marginBottom: 20,
+    marginBottom: 22,
     lineHeight: 18,
   },
   label: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
     marginBottom: 6,
+    marginTop: 10,
   },
-  input: {
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: COLORS.cardBorder,
-    borderRadius: 12,
-    paddingHorizontal: 14,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+  },
+  inputIcon: {
+    marginRight: 8,
+  },
+  input: {
+    flex: 1,
     paddingVertical: 12,
     fontSize: 14,
     color: COLORS.textPrimary,
+  },
+  eyeBtn: {
+    padding: 8,
   },
   submitBtn: {
     backgroundColor: COLORS.primary,
     paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
-    marginTop: 18,
+    marginTop: 22,
   },
   submitBtnText: {
     fontSize: 14,
     fontWeight: '800',
     color: '#FFFFFF',
   },
-  successBox: {
+  backToLoginLink: {
     alignItems: 'center',
-    paddingVertical: 10,
-  },
-  successText: {
-    fontSize: 13,
-    color: '#16A34A',
-    textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 18,
-  },
-  backToLoginBtn: {
     marginTop: 18,
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 12,
+    paddingVertical: 6,
   },
   backToLoginText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: COLORS.primary,
     fontSize: 13,
+    fontWeight: '700',
+  },
+  step2FooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 18,
+    paddingHorizontal: 4,
+  },
+  secondaryLink: {
+    paddingVertical: 6,
+  },
+  secondaryLinkText: {
+    color: COLORS.primary,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
