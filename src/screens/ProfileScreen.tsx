@@ -66,9 +66,9 @@ export const ProfileScreen: React.FC = () => {
     if (isDeletingAccount) return;
     try {
       setIsDeletingAccount(true);
+      setConfirmDeleteAccountVisible(false);
       const res = await deleteAccount();
       if (res.success) {
-        setConfirmDeleteAccountVisible(false);
         Alert.alert('Account Deleted', 'Your account and data have been permanently removed.');
       } else {
         Alert.alert('Error', res.error || 'Failed to delete account.');

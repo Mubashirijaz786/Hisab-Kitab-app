@@ -250,6 +250,19 @@ async function runTests() {
   assert.strictEqual(selfReq.success, false, 'Cannot connect with self');
   console.log('  ✅ Self connection blocked:', selfReq.error);
 
+  console.log('\n[TEST 9] Delete Account Full Cleanup');
+  await authService.switchDemoUser(testUserAId);
+  const deleteRes = await authService.deleteAccount();
+  assert.strictEqual(deleteRes.success, true, 'Delete account should succeed');
+
+  const currentUserAfterDelete = await authService.getCurrentUser();
+  assert.strictEqual(currentUserAfterDelete, null, 'Current user must be null after account deletion');
+
+  const stateAfterDelete = mockStore.getState();
+  const deletedProfile = stateAfterDelete.profiles.find(p => p.id === testUserAId);
+  assert.strictEqual(deletedProfile, undefined, 'Deleted profile must no longer exist in profiles');
+  console.log('  ✅ Account and user profile completely removed, session terminated to null!');
+
   console.log('\n====================================================');
   console.log('🎉 ALL CRITICAL FINANCIAL LOGIC TESTS PASSED (100%)');
   console.log('====================================================\n');

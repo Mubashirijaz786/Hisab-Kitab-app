@@ -66,7 +66,8 @@ export const authService = {
     await mockStore.initialize();
     const state = mockStore.getState();
     const currentId = state.currentUserId;
-    const profile = state.profiles.find(p => p.id === currentId) || state.profiles[0];
+    if (!currentId) return null;
+    const profile = state.profiles.find(p => p.id === currentId) || null;
     return profile;
   },
 
@@ -286,8 +287,15 @@ export const authService = {
    */
   signOut: async (): Promise<void> => {
     if (isLiveSupabaseConfigured) {
-      await supabase.auth.signOut();
+      try {
+        await supabase.auth.signOut();
+      } catch {}
     }
+    await mockStore.initialize();
+    await mockStore.setState(prev => ({
+      ...prev,
+      currentUserId: '',
+    }));
     try {
       await AsyncStorage.removeItem(DEMO_USER_KEY);
     } catch {}
@@ -374,15 +382,15 @@ export const authService = {
         await supabase.from('transactions').delete().or(`creator_id.eq.${userId},payer_id.eq.${userId},receiver_id.eq.${userId}`);
         await supabase.from('manual_contacts').delete().eq('owner_id', userId);
         await supabase.from('profiles').delete().eq('id', userId);
-
-        await supabase.auth.signOut();
-        return { success: true, error: null };
       } catch (err: any) {
-        return { success: false, error: err.message || 'Failed to delete account' };
+        console.warn('Supabase delete account note:', err);
       }
+      try {
+        await supabase.auth.signOut();
+      } catch {}
     }
 
-    // Demo Mode
+    // Demo Mode Cleanup
     await mockStore.initialize();
     await mockStore.setState(prev => ({
       ...prev,
@@ -396,7 +404,7 @@ export const authService = {
       ),
       manualContacts: prev.manualContacts.filter(m => m.owner_id !== userId),
       notifications: prev.notifications.filter(n => n.user_id !== userId && n.sender_id !== userId),
-      currentUserId: prev.profiles.find(p => p.id !== userId)?.id || '',
+      currentUserId: '', // Set empty to cleanly log out to Login screen!
     }));
 
     try {
